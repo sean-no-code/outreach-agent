@@ -12,6 +12,7 @@ use App\Services\Health\DnsblChecker;
 use App\Services\Health\DnsHealthChecker;
 use App\Services\Health\DnsResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class FakeDnsResolver implements DnsResolver
@@ -112,6 +113,80 @@ class HealthChecksTest extends TestCase
         $this->assertFalse($domain->fresh()->dnsbl_listed);
     }
 
+    public function test_uribl_and_surbl_refusals_are_not_listings(): void
+    {
+        // What AWS's resolver gets back: 127.0.0.1 from both lists for every name.
+        $domain = Domain::factory()->create(['name' => 'fine.test', 'spf_status' => 'ok', 'dkim_status' => 'ok', 'dmarc_status' => 'ok']);
+        $this->bindDns(a: [
+            'fine.test.multi.uribl.com' => ['127.0.0.1'],
+            'fine.test.multi.surbl.org' => ['127.0.0.1'],
+        ]);
+
+        app(DnsblChecker::class)->check($domain);
+
+        $fresh = $domain->fresh();
+        $this->assertFalse($fresh->dnsbl_listed);
+        $this->assertNull($fresh->dnsbl_zones);
+        $this->assertSame(['multi.surbl.org', 'multi.uribl.com'], $fresh->dnsbl_unchecked_zones);
+        $this->assertSame(Domain::HEALTH_HEALTHY, $fresh->health_status);
+    }
+
+    /**
+     * @return array<string, array{0: array<string>, 1: string}>
+     */
+    public static function dnsblAnswers(): array
+    {
+        return [
+            'no answer' => [[], DnsblChecker::CLEAR],
+            'uribl black' => [['127.0.0.2'], DnsblChecker::LISTED],
+            'uribl grey' => [['127.0.0.4'], DnsblChecker::LISTED],
+            'uribl red' => [['127.0.0.8'], DnsblChecker::LISTED],
+            'uribl several' => [['127.0.0.14'], DnsblChecker::LISTED],
+            'surbl malware' => [['127.0.0.16'], DnsblChecker::LISTED],
+            'spamhaus dbl spam' => [['127.0.1.2'], DnsblChecker::LISTED],
+            'uribl/surbl refused' => [['127.0.0.1'], DnsblChecker::REFUSED],
+            'spamhaus public resolver' => [['127.255.255.254'], DnsblChecker::REFUSED],
+            'spamhaus over quota' => [['127.255.255.255'], DnsblChecker::REFUSED],
+            'resolver rewrote nxdomain' => [['203.0.113.10'], DnsblChecker::REFUSED],
+        ];
+    }
+
+    #[DataProvider('dnsblAnswers')]
+    public function test_dnsbl_answers_are_read_per_code(array $ips, string $expected): void
+    {
+        $this->assertSame($expected, app(DnsblChecker::class)->interpret($ips));
+    }
+
+    public function test_clearing_a_listing_lifts_critical_without_waiting_for_dns_check(): void
+    {
+        $domain = Domain::factory()->create([
+            'name' => 'recovered.test',
+            'spf_status' => 'ok',
+            'dkim_status' => 'ok',
+            'dmarc_status' => 'ok',
+            'dnsbl_listed' => true,
+            'dnsbl_zones' => ['multi.uribl.com'],
+            'health_status' => Domain::HEALTH_CRITICAL,
+        ]);
+        $this->bindDns(a: ['recovered.test.multi.uribl.com' => ['127.0.0.1']]);
+
+        app(DnsblChecker::class)->check($domain);
+
+        $fresh = $domain->fresh();
+        $this->assertFalse($fresh->dnsbl_listed);
+        $this->assertSame(Domain::HEALTH_HEALTHY, $fresh->health_status);
+    }
+
+    public function test_blocklist_check_before_any_dns_check_leaves_health_unknown(): void
+    {
+        $domain = Domain::factory()->create(['name' => 'new.test']);
+        $this->bindDns();
+
+        app(DnsblChecker::class)->check($domain);
+
+        $this->assertSame(Domain::HEALTH_UNKNOWN, $domain->fresh()->health_status);
+    }
+
     public function test_evaluate_computes_rates_and_auto_pauses_on_bounce_rate(): void
     {
         $domain = Domain::factory()->create(['spf_status' => 'ok', 'dkim_status' => 'ok']);
@@ -157,6 +232,7 @@ class HealthChecksTest extends TestCase
         $domain = Domain::factory()->create([
             'spf_status' => 'ok',
             'dkim_status' => 'ok',
+            'dmarc_status' => 'ok',
             'dnsbl_listed' => true,
             'dnsbl_zones' => ['dbl.spamhaus.org'],
         ]);

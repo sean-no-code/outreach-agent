@@ -21,7 +21,7 @@ class Domain extends Model
 
     protected $fillable = [
         'name', 'dkim_selector', 'spf_status', 'dkim_status', 'dmarc_status',
-        'dnsbl_listed', 'dnsbl_zones', 'health_status', 'last_dns_checked_at',
+        'dnsbl_listed', 'dnsbl_zones', 'dnsbl_unchecked_zones', 'health_status', 'last_dns_checked_at',
     ];
 
     protected function casts(): array
@@ -29,6 +29,7 @@ class Domain extends Model
         return [
             'dnsbl_listed' => 'boolean',
             'dnsbl_zones' => 'array',
+            'dnsbl_unchecked_zones' => 'array',
             'last_dns_checked_at' => 'datetime',
         ];
     }
@@ -41,6 +42,35 @@ class Domain extends Model
     public function healthChecks(): MorphMany
     {
         return $this->morphMany(HealthCheck::class, 'checkable');
+    }
+
+    /**
+     * The domain's overall verdict, from what the last checks stored.
+     *
+     * Shared by the DNS and blocklist checks so either one can lift or set it
+     * without waiting for the other. A blocklist that refused to answer is
+     * not counted: that says nothing about the domain.
+     */
+    public function currentHealthStatus(): string
+    {
+        if ($this->dnsbl_listed) {
+            return self::HEALTH_CRITICAL;
+        }
+
+        // The DNS records have not been checked yet, so there is no verdict.
+        if (in_array($this->spf_status, [null, 'unknown'], true) && in_array($this->dkim_status, [null, 'unknown'], true)) {
+            return self::HEALTH_UNKNOWN;
+        }
+
+        if ($this->spf_status === 'missing' || $this->dkim_status === 'missing') {
+            return self::HEALTH_CRITICAL;
+        }
+
+        if ($this->spf_status === 'warn' || $this->dmarc_status !== 'ok') {
+            return self::HEALTH_WARNING;
+        }
+
+        return self::HEALTH_HEALTHY;
     }
 
     public function dkimSelector(): string

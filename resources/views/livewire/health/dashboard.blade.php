@@ -55,6 +55,10 @@
                                     @else
                                         <span class="px-2 py-1 rounded text-xs font-semibold bg-green-100 text-green-800">clear</span>
                                     @endif
+                                    @if ($domain->dnsbl_unchecked_zones)
+                                        {{-- The list refused our resolver, so this says nothing about the domain. --}}
+                                        <span class="block text-xs text-gray-500 mt-1" title="These lists refuse lookups from shared DNS servers. Check them by hand on the list's own site.">couldn't check {{ implode(', ', $domain->dnsbl_unchecked_zones) }}</span>
+                                    @endif
                                 </td>
                                 <td class="px-6 py-3">{{ $domain->mailboxes_count }}</td>
                                 <td class="px-6 py-3 text-gray-500 text-xs">{{ $domain->last_dns_checked_at?->diffForHumans() ?? 'never' }}</td>

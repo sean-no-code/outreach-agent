@@ -27,7 +27,7 @@ class CheckDnsHealth extends Command
                 }
 
                 $fresh = $domain->fresh();
-                $this->line("{$domain->name}: spf={$fresh->spf_status} dkim={$fresh->dkim_status} dmarc={$fresh->dmarc_status} dnsbl=".($fresh->dnsbl_listed ? 'LISTED' : 'clear'));
+                $this->line("{$domain->name}: spf={$fresh->spf_status} dkim={$fresh->dkim_status} dmarc={$fresh->dmarc_status} dnsbl=".($fresh->dnsbl_listed ? 'LISTED' : 'clear').($fresh->dnsbl_unchecked_zones ? ' (unchecked: '.implode(', ', $fresh->dnsbl_unchecked_zones).')' : ''));
             } catch (Throwable $e) {
                 $this->warn("{$domain->name}: {$e->getMessage()}");
                 $failed++;

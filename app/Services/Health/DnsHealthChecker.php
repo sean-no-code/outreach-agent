@@ -34,13 +34,14 @@ class DnsHealthChecker
             ]);
         }
 
-        $domain->update([
+        $domain->fill([
             'spf_status' => $spf['status'],
             'dkim_status' => $dkim['status'],
             'dmarc_status' => $dmarc['status'],
             'last_dns_checked_at' => now(),
-            'health_status' => $this->overallStatus($domain, $spf, $dkim, $dmarc),
         ]);
+        $domain->health_status = $domain->currentHealthStatus();
+        $domain->save();
     }
 
     /**
@@ -97,22 +98,5 @@ class DnsHealthChecker
         }
 
         return ['status' => 'ok', 'record' => $dmarc, 'note' => 'DMARC enforcing.'];
-    }
-
-    protected function overallStatus(Domain $domain, array $spf, array $dkim, array $dmarc): string
-    {
-        if ($domain->dnsbl_listed) {
-            return Domain::HEALTH_CRITICAL;
-        }
-
-        if ($spf['status'] === 'missing' || $dkim['status'] === 'missing') {
-            return Domain::HEALTH_CRITICAL;
-        }
-
-        if ($spf['status'] === 'warn' || $dmarc['status'] !== 'ok') {
-            return Domain::HEALTH_WARNING;
-        }
-
-        return Domain::HEALTH_HEALTHY;
     }
 }
